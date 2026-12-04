@@ -1,0 +1,34 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Автосервис · Журнал работ</title>
+<style>*{box-sizing:border-box}body{margin:0;background:#f2f4f3;color:#19332e;font:16px "Segoe UI",sans-serif}header{background:#173932;color:white;padding:22px max(5%,calc((100vw - 1060px)/2));display:flex;align-items:center;justify-content:space-between}a{color:inherit}main{max-width:1100px;margin:32px auto;padding:0 20px}section{background:white;border:1px solid #d5dfda;border-radius:12px;padding:22px;margin-bottom:18px}h1{font-size:clamp(28px,5vw,42px);margin:0 0 24px}h2{font-size:20px;margin:0 0 18px}.row{display:flex;flex-wrap:wrap;gap:12px;align-items:end}label{display:grid;gap:5px;font-size:14px}input,select,button{font:inherit;padding:9px;border:1px solid #aebfb7;border-radius:5px}button{background:#215848;color:white;cursor:pointer}table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:10px;border-bottom:1px solid #ddd}.scroll{overflow:auto}#message{font-weight:600}small{color:#51665e}</style>
+<header><strong>Автосервис</strong><a href="/swagger">Документация API</a></header><main><h1>Журнал работ</h1><p id="message" role="status"></p>
+<section id="login"><h2>Вход в мастерскую</h2><form class="row" id="auth"><label>Учётная запись<select name="user"><option>Admin</option><option>Operator</option><option>Analyst</option></select></label><label>Пароль<input required type="password" name="password"></label><button>Войти</button></form></section>
+<div id="desk" hidden><section id="editor"><h2>Зарегистрировать работу</h2><form id="create" class="row"><label>Госномер<input name="plate" required maxlength="12" placeholder="А123ВС14"></label><label>Этап<select name="stage"><option>Приём</option><option>Диагностика</option><option>Ремонт</option><option>Выдача</option></select></label><label>Работа<input name="service" required maxlength="120"></label><label>Стоимость, ₽<input name="amount" required type="number" min="0" max="10000000" value="0"></label><button>Сохранить</button></form></section>
+<section><h2>История работ</h2><form id="filter" class="row"><label>Поиск по госномеру<input name="plate" placeholder="Все автомобили"></label><button>Найти</button></form><div class="scroll"><table><thead><tr><th>№</th><th>Дата</th><th>Госномер</th><th>Этап</th><th>Работа</th><th>₽</th></tr></thead><tbody id="rows"></tbody></table></div><p><button id="prev">Назад</button> <small id="pg"></small> <button id="next">Далее</button></p></section>
+<section id="analytics"><h2>Сводка по этапам</h2><p id="summary"></p><button id="csv">Скачать CSV по фильтру</button></section>
+<button id="generate">Добавить 20 учебных событий</button> <button id="logout">Выйти</button></div></main>
+<script>
+const el=id=>document.getElementById(id);
+let token='',role='',page=1,plate='';
+const formData=form=>Object.fromEntries(new FormData(form));
+async function request(path,body,method){
+ const r=await fetch('/api/'+path,{method:method||(body?'POST':'GET'),headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:body?JSON.stringify(body):undefined});
+ if(!r.ok)throw Error(r.status===401?'Проверьте пароль или войдите заново.':'Ошибка запроса ('+r.status+'). Проверьте введённые данные.');
+ return r;
+}
+function action(id,event,fn){el(id).addEventListener(event,async e=>{e.preventDefault();el('message').textContent='';try{await fn()}catch(err){el('message').textContent=err.message}})}
+async function refresh(){
+ const data=await(await request('events?page='+page+'&plate='+encodeURIComponent(plate))).json();
+ const rows=el('rows');rows.replaceChildren();
+ for(const x of data){const tr=rows.insertRow();for(const v of [x.id,new Date(x.time.replace(/Z?$/,'Z')).toLocaleString('ru-RU'),x.plate,x.stage,x.service,x.amount])tr.insertCell().textContent=v}
+ if(!data.length)rows.insertRow().insertCell().textContent='Записей нет';
+ el('prev').disabled=page===1;el('next').disabled=data.length<100;el('pg').textContent='Страница '+page;
+ if(role!=='Operator'){const stats=await(await request('analytics/summary')).json();el('summary').textContent=stats.map(s=>s.stage+' — '+s.count+' шт., '+s.amount.toLocaleString('ru-RU')+' ₽').join('   ·   ')||'Пока нет работ'}
+}
+action('auth','submit',async()=>{const v=await(await request('auth/login',formData(el('auth')))).json();token=v.token;role=v.role;el('auth').reset();el('login').hidden=true;el('desk').hidden=false;el('editor').hidden=role==='Analyst';el('generate').hidden=role!=='Admin';el('analytics').hidden=role==='Operator';await refresh()});
+action('create','submit',async()=>{const v=formData(el('create'));v.amount=Number(v.amount);await request('events',v);el('create').reset();page=1;await refresh();el('message').textContent='Работа сохранена.'});
+action('generate','click',async()=>{await request('generate/events?count=20',null,'POST');await refresh()});
+action('filter','submit',async()=>{plate=formData(el('filter')).plate.trim();page=1;await refresh()});
+action('prev','click',async()=>{page--;await refresh()});action('next','click',async()=>{page++;await refresh()});
+action('csv','click',async()=>{const blob=await(await request('reports/events.csv?plate='+encodeURIComponent(plate))).blob();const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='events.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)});
+el('logout').onclick=()=>location.reload();
+</script></html>
